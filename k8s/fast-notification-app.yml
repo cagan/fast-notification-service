@@ -1,0 +1,179 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fast-notification-config
+  namespace: fast-notification
+data:
+  SPRING_DATA_MONGODB_HOST: "mongodb-service"
+  SPRING_DATA_MONGODB_PORT: "27017"
+  SPRING_DATA_MONGODB_DATABASE: "fast_notification_db"
+  SPRING_DATA_MONGODB_USERNAME: "admin"
+  SPRING_DATA_MONGODB_AUTHENTICATION_DATABASE: "admin"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-service:29092"
+  NOTIFICATION_KAFKA_TOPIC: "notification-events"
+  NOTIFICATION_KAFKA_DLQ_TOPIC: "notification-events-dlq"
+  NOTIFICATION_KAFKA_CONSUMER_GROUP: "notification-consumer-group"
+  NOTIFICATION_KAFKA_CONSUMER_CONCURRENCY: "10"
+  SPRING_REDIS_HOST: "redis-service"
+  SPRING_REDIS_PORT: "6379"
+  JAVA_OPTS: "-Xms1g -Xmx2g -XX:+UseG1GC -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+  LOGGING_LEVEL_COM_FASTNOTIFICATION: "INFO"
+  LOGGING_LEVEL_ROOT: "WARN"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fast-notification-secret
+  namespace: fast-notification
+type: Opaque
+data:
+  mongodb-password: cGFzc3dvcmQxMjM=  # password123
+  redis-password: cmVkaXMxMjM=  # redis123
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fast-notification-app
+  namespace: fast-notification
+  labels:
+    app: fast-notification-app
+    version: v1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fast-notification-app
+  template:
+    metadata:
+      labels:
+        app: fast-notification-app
+        version: v1
+    spec:
+      containers:
+      - name: fast-notification-app
+        image: fast-notification:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        env:
+        - name: SPRING_DATA_MONGODB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: fast-notification-secret
+              key: mongodb-password
+        - name: SPRING_REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: fast-notification-secret
+              key: redis-password
+        envFrom:
+        - configMapRef:
+            name: fast-notification-config
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: http
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        startupProbe:
+          httpGet:
+            path: /actuator/health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fast-notification-service
+  namespace: fast-notification
+  labels:
+    app: fast-notification-app
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app: fast-notification-app
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fast-notification-hpa
+  namespace: fast-notification
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fast-notification-app
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 10
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fast-notification-ingress
+  namespace: fast-notification
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+spec:
+  rules:
+  - host: fast-notification.local
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: fast-notification-service
+            port:
+              number: 8080

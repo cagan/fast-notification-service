@@ -1,0 +1,165 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: fast-notification-service
+  
+  data:
+    mongodb:
+      uri: mongodb://localhost:27017/fast_notification_db
+      
+  jackson:
+    time-zone: Europe/Istanbul
+    date-format: yyyy-MM-dd'T'HH:mm:ss
+  
+  # Kafka Configuration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: 1
+      retries: 3
+      batch-size: 16384
+      linger-ms: 1
+      buffer-memory: 134217728
+      compression-type: snappy
+      enable-idempotence: true
+      properties:
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 15000
+        max.in.flight.requests.per.connection: 5
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      group-id: notification-consumer-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      fetch-min-size: 10240
+      fetch-max-wait: 100ms
+      max-poll-records: 500
+
+# Swagger/OpenAPI Configuration
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operationsSorter: method
+    tagsSorter: alpha
+    docExpansion: none
+    filter: true
+    persistAuthorization: true
+    display-query-params: true
+    display-request-duration: true
+  show-actuator: true
+
+logging:
+  level:
+    com.fastnotification: DEBUG
+    org.springframework.data.mongodb: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/fast-notification.log
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+    metrics:
+      enabled: true
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+# Notification Service Configuration
+notification:
+  batch:
+    size: 1000
+  thread:
+    pool:
+      core-size: 50
+      max-size: 200
+      queue-capacity: 100
+      keep-alive: 60
+  retry:
+    max-attempts: 3
+    delay: 1000
+    multiplier: 2
+  kafka:
+    topic: ${NOTIFICATION_KAFKA_TOPIC:notification-events}
+    dlq:
+      topic: ${NOTIFICATION_KAFKA_DLQ_TOPIC:notification-events-dlq}
+    consumer:
+      group-id: ${NOTIFICATION_KAFKA_CONSUMER_GROUP:notification-consumer-group}
+      dlq-group-id: ${NOTIFICATION_KAFKA_DLQ_CONSUMER_GROUP:notification-dlq-consumer-group}
+      concurrency: ${NOTIFICATION_KAFKA_CONSUMER_CONCURRENCY:50}
+  delivery:
+    topic: ${NOTIFICATION_DELIVERY_TOPIC:notification-delivery-events}
+
+# Alert Service Configuration  
+alert:
+  kafka:
+    topic: ${ALERT_KAFKA_TOPIC:alert-events}
+
+# Resilience4j Configuration
+resilience4j:
+  circuitbreaker:
+    instances:
+      notification-processing:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 100
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 5
+        slow-call-rate-threshold: 50
+        slow-call-duration-threshold: 5s
+      external-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 50
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        slow-call-rate-threshold: 70
+        slow-call-duration-threshold: 10s
+  retry:
+    instances:
+      notification-retry:
+        max-attempts: 3
+        wait-duration: 1s
+        exponential-backoff-multiplier: 2.0
+      external-service-retry:
+        max-attempts: 5
+        wait-duration: 2s
+        exponential-backoff-multiplier: 1.5
+  ratelimiter:
+    instances:
+      notification-rate-limiter:
+        limit-for-period: 10000
+        limit-refresh-period: 1s
+        timeout-duration: 5s
+      api-rate-limiter:
+        limit-for-period: 5000
+        limit-refresh-period: 1s
+        timeout-duration: 10s
+  bulkhead:
+    instances:
+      notification-bulkhead:
+        max-concurrent-calls: 50
+        max-wait-duration: 10s
+      external-service-bulkhead:
+        max-concurrent-calls: 100
+        max-wait-duration: 5s
+

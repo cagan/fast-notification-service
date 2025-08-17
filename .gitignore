@@ -1,0 +1,41 @@
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Spring Boot
+spring-boot-starter-*.jar
+
+# JVM
+*.hprof
+
+# Docker
+.dockerignore
+
+# Performance test results
+performance-reports/
+*.jfr
+
+# Temporary files
+*.tmp
+*.temp
+
+# Environment files
+.env
+.env.local
